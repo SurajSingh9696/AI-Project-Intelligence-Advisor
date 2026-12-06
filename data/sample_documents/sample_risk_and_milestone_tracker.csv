@@ -1,0 +1,5 @@
+Milestone_ID,Milestone_Name,Planned_Start,Planned_End,Status,Delay_Days,Owner,Dependency_Gap,Risk_Note
+M1,RAG Ingestion Foundation,2026-11-01,2026-11-25,Completed,0,Rohan Verma,,Completed and verified on schedule
+M2,SSO Auth and Agent Integration,2026-11-26,2026-12-18,Delayed,14,Priya Nair,Waiting on external vendor SSO sandbox access,Vendor sandbox delay pushes UAT start by two weeks
+M3,Load Testing and Release Readiness,2026-12-19,2027-01-15,Planned,0,,Staging cluster provisioning unassigned,No QA owner assigned yet for load testing suite
+M4,Security Compliance Audit,2027-01-16,,Planned,0,,Pending legal review of data residency,Target audit completion date TBD in Q1 2027

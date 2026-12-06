@@ -1,10 +1,21 @@
 import pandas as pd
 import streamlit as st
 
+from src.agent_dashboard import render_agents_section
+from src.agent_store import AgentResultStore
 from src.config import AppConfig, configure_logging, load_config
+from src.dashboard.milestone3_dashboard import (
+    render_conversational_assistant_section,
+    render_documentation_generation_section,
+    render_health_scoring_section,
+    render_project_insights_dashboard,
+)
+from src.document_extractor import SUPPORTED_FILE_EXTENSIONS
 from src.embedding_service import EmbeddingService
 from src.exceptions import PipelineError
 from src.ingestion_pipeline import DocumentIngestionPipeline
+from src.llm_client import LLMClient
+from src.milestone3_store import Milestone3Store
 from src.models import IndexedDocumentSummary, IngestionResult, RetrievedChunk
 from src.retrieval_service import RetrievalService
 from src.vector_store import VectorStore
@@ -40,9 +51,34 @@ def get_vector_store(vector_store_dir: str, collection_name: str) -> VectorStore
     )
 
 
+@st.cache_resource
+def get_agent_store(agent_results_db_path: str) -> AgentResultStore:
+    from pathlib import Path
+
+    return AgentResultStore(database_path=Path(agent_results_db_path))
+
+
+@st.cache_resource
+def get_milestone3_store(agent_results_db_path: str) -> Milestone3Store:
+    from pathlib import Path
+
+    return Milestone3Store(database_path=Path(agent_results_db_path))
+
+
+def get_llm_client(config: AppConfig) -> LLMClient:
+    return LLMClient(config=config)
+
+
 def build_services(
     config: AppConfig,
-) -> tuple[DocumentIngestionPipeline, RetrievalService, VectorStore]:
+) -> tuple[
+    DocumentIngestionPipeline,
+    RetrievalService,
+    VectorStore,
+    AgentResultStore,
+    Milestone3Store,
+    LLMClient,
+]:
     embedding_service = get_embedding_service(
         config.embedding_model_name,
         str(config.model_cache_dir),
@@ -51,6 +87,9 @@ def build_services(
         str(config.vector_store_dir),
         config.collection_name,
     )
+    agent_store = get_agent_store(str(config.agent_results_db_path))
+    milestone3_store = get_milestone3_store(str(config.agent_results_db_path))
+    llm_client = get_llm_client(config)
     ingestion_pipeline = DocumentIngestionPipeline(
         config=config,
         embedding_service=embedding_service,
@@ -61,7 +100,14 @@ def build_services(
         embedding_service=embedding_service,
         vector_store=vector_store,
     )
-    return ingestion_pipeline, retrieval_service, vector_store
+    return (
+        ingestion_pipeline,
+        retrieval_service,
+        vector_store,
+        agent_store,
+        milestone3_store,
+        llm_client,
+    )
 
 
 def format_file_size(size_bytes: int) -> str:
@@ -94,11 +140,17 @@ def render_sidebar(config: AppConfig) -> tuple[int, float]:
         st.space("small")
         st.subheader("Pipeline configuration", anchor=False)
         st.caption(f"Embedding model: `{config.embedding_model_name}`")
+        st.caption(f"LLM provider: `{config.llm_provider}` (`{config.llm_model}`)")
         st.caption(f"Chunk size: `{config.chunk_size}` chars")
         st.caption(f"Chunk overlap: `{config.chunk_overlap}` chars")
         st.caption(f"Max file size: `{config.max_file_size_mb}` MB")
-        st.caption("Storage mode: Local persistent ChromaDB")
-        st.caption("Milestone 1: Document ingestion and RAG retrieval")
+        st.caption(
+            f"Health weights: Scope {config.health_weight_scope:.0%} | "
+            f"Timeline {config.health_weight_timeline:.0%} | "
+            f"Blockers {config.health_weight_blockers:.0%}"
+        )
+        st.caption("Storage mode: Local ChromaDB + SQLite intelligence store")
+        st.caption("Milestones 1, 2 & 3: RAG, Agents, Docs, Health & Assistant")
 
     return top_k, similarity_threshold
 
@@ -110,14 +162,15 @@ def render_workflow_overview(
 ) -> None:
     st.title(config.app_name, anchor=False)
     st.caption(
-        "Milestone 1: Upload project documents, extract and clean text, split into overlapping chunks, "
-        "generate local transformer embeddings, store vectors persistently, and search relevant evidence."
+        "Unified AI Project Intelligence & Risk Advisor: Ingest project documents, retrieve RAG evidence, "
+        "run analysis agents, generate project documentation, track project health, and query the conversational assistant."
     )
 
     with st.container(border=True):
         st.markdown(
-            ":blue-badge[1. Upload] -> :blue-badge[2. Extract] -> :blue-badge[3. Chunk] "
-            "-> :blue-badge[4. Embed] -> :blue-badge[5. Store in ChromaDB] -> :green-badge[6. Search & Retrieve]"
+            ":blue-badge[1. Upload & Extract] -> :blue-badge[2. Chunk & Embed] "
+            "-> :green-badge[3. RAG Search] -> :violet-badge[4. Intelligence Agents] "
+            "-> :orange-badge[5. Docs, Health & Assistant]"
         )
 
     with st.container(horizontal=True):
@@ -447,7 +500,14 @@ st.session_state.setdefault("last_search_error", None)
 
 try:
     app_config = get_config()
-    ingestion_pipeline, retrieval_service, vector_store = build_services(app_config)
+    (
+        ingestion_pipeline,
+        retrieval_service,
+        vector_store,
+        agent_store,
+        milestone3_store,
+        llm_client,
+    ) = build_services(app_config)
 except PipelineError as startup_error:
     st.error(f"Application initialization failed: {startup_error}", icon=":material/error:")
     st.stop()
@@ -463,19 +523,84 @@ except PipelineError as load_error:
 
 render_workflow_overview(indexed_documents, total_chunks, app_config)
 
-upload_col, search_col = st.columns([1, 1.2], gap="large")
+(
+    knowledge_tab,
+    agents_tab,
+    docs_tab,
+    health_tab,
+    assistant_tab,
+    dashboard_tab,
+) = st.tabs(
+    [
+        "Document Upload & Knowledge Base",
+        "Project Intelligence Agents",
+        "Documentation Generation",
+        "Project Health",
+        "Conversational Assistant",
+        "Project Insights Dashboard",
+    ]
+)
 
-with upload_col:
-    with st.container(border=True):
-        render_upload_section(ingestion_pipeline, app_config)
-    with st.container(border=True):
-        render_indexed_documents_section(ingestion_pipeline, indexed_documents)
+with knowledge_tab:
+    upload_col, search_col = st.columns([1, 1.2], gap="large")
 
-with search_col:
-    with st.container(border=True):
-        render_search_section(
-            retrieval_service,
-            indexed_documents,
-            top_k,
-            similarity_threshold,
-        )
+    with upload_col:
+        with st.container(border=True):
+            render_upload_section(ingestion_pipeline, app_config)
+        with st.container(border=True):
+            render_indexed_documents_section(ingestion_pipeline, indexed_documents)
+
+    with search_col:
+        with st.container(border=True):
+            render_search_section(
+                retrieval_service,
+                indexed_documents,
+                top_k,
+                similarity_threshold,
+            )
+
+with agents_tab:
+    render_agents_section(
+        config=app_config,
+        retrieval_service=retrieval_service,
+        llm_client=llm_client,
+        agent_store=agent_store,
+        indexed_documents=indexed_documents,
+    )
+
+with docs_tab:
+    render_documentation_generation_section(
+        config=app_config,
+        retrieval_service=retrieval_service,
+        llm_client=llm_client,
+        agent_store=agent_store,
+        milestone3_store=milestone3_store,
+        indexed_documents=indexed_documents,
+    )
+
+with health_tab:
+    render_health_scoring_section(
+        config=app_config,
+        vector_store=vector_store,
+        agent_store=agent_store,
+        milestone3_store=milestone3_store,
+    )
+
+with assistant_tab:
+    render_conversational_assistant_section(
+        config=app_config,
+        retrieval_service=retrieval_service,
+        llm_client=llm_client,
+        agent_store=agent_store,
+        milestone3_store=milestone3_store,
+        indexed_documents=indexed_documents,
+    )
+
+with dashboard_tab:
+    render_project_insights_dashboard(
+        config=app_config,
+        vector_store=vector_store,
+        agent_store=agent_store,
+        milestone3_store=milestone3_store,
+        indexed_documents=indexed_documents,
+    )

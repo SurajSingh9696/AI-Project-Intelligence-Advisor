@@ -1,0 +1,23 @@
+TEST DATA NOTICE: Synthetic sample meeting notes for Milestone 2 validation.
+
+Weekly Project Sync - Date: 2026-12-04
+Attendees: Priya Nair (Backend Lead), Rohan Verma (Data Engineering), Ananya Das (QA Lead)
+
+1. Resolved Decisions (Already Completed):
+- Approved PostgreSQL 16 database schema migration on 2026-11-18.
+- Confirmed FastEmbed BAAI/bge-small-en-v1.5 local embedding model on 2026-11-20.
+
+2. Pending Decisions:
+- Steering committee approval for Q1 cloud GPU budget is pending CFO cost review.
+- EU vs US regional hosting decision remains unclear pending legal compliance confirmation.
+
+3. Unresolved Blockers:
+- Blocker B-01: CI pipeline encounters out-of-memory failures during full integration test runs (Owner: Rohan Verma, Status: open).
+- Blocker B-02: Missing partner SSO metadata XML blocks end-to-end authentication testing (Owner: Priya Nair, Status: escalated).
+- Blocker B-03: External reviewer test credentials have not been provisioned yet (Owner not stated, Status unknown).
+
+4. Action Items:
+- Follow up with vendor IT team for SSO metadata XML (Assigned to: Priya Nair, Related task: SSO Auth integration, Due: 2026-12-10, Priority: High, Status: In Progress).
+- Investigate CI runner memory limit increase (Assigned to: Rohan Verma, Related task: CI stability, Priority: Medium, Status: Pending).
+- Draft onboarding guide for external reviewers (Unassigned, no due date specified).
+- Update API test fixtures for Milestone 2 validation (Assigned to: Ananya Das, Due: 2026-12-12, Status: Pending).

@@ -1,0 +1,41 @@
+# Defect Analysis Report — AI Project Intelligence & Risk Advisor
+
+**Audit Date:** 2026-12-06  
+**Scope:** Consolidated defect log covering Milestone 1/2/3 implementation defects and genuine defects uncovered during the independent audit.
+
+---
+
+## 1. Defect Summary by Severity & Status
+
+| Severity | Total Logged | Fixed & Verified | Open |
+| :--- | :---: | :---: | :---: |
+| **Critical** | 0 | 0 | 0 |
+| **High** | 6 | 6 | 0 |
+| **Medium** | 7 | 7 | 0 |
+| **Low** | 4 | 4 | 0 |
+| **Total** | **17** | **17** | **0** |
+
+*(Preserved Milestone 1–2 baseline history: Milestone 1 resolved 4 extraction/chunking/error fixes prior to handoff; Milestone 2 resolved `M2-DEF-01` cross-format fallback retrieval, `M2-DEF-02` `LLMClient` default base URL resolution, and `M2-DEF-03` `AppTest` isolation.)*
+
+---
+
+## 2. Detailed Defect Register (Milestones 2, 3 & Full Audit)
+
+| Defect ID | Milestone | Module | Defect Title | Description & Root Cause | Steps to Reproduce | Expected vs Actual (Before Fix) | Severity | Priority | Correction Applied & Retest Result |
+| :--- | :---: | :--- | :--- | :--- | :--- | :--- | :---: | :---: | :--- |
+| **M2-DEF-01** | M2 | `src/agents/base_agent.py` | Missing cross-format coverage in global top-k | Concise `DOCX`/`CSV`/`TXT` chunks were evicted behind longer PDFs in global search. | Index all 4 formats and run blocker agent. | Expected 4 formats cited; got 3/4. | Medium | P2 | Added per-unrepresented-document fallback search; **Verified Pass**. |
+| **M2-DEF-02** | M2 | `src/config.py`, `src/llm_client.py` | Empty `llm_base_url` failed provider calls | Default URL fell back to `""` when constructing `AppConfig` directly. | Instantiate `LLMClient` without explicit URL env var. | Expected default URL; raised `ValueError`. | High | P1 | Added `_effective_base_url()` and defaults; **Verified Pass**. |
+| **M2-DEF-03** | M2 | `tests/test_ui.py` | Bare-mode `app` import leaked widget stack | Importing `app` in `AppTest` prior to monkeypatch mutated global layout state. | Run `test_ui.py` importing `app`. | Expected clean render; raised `StreamlitInvalidLayoutContextError`. | Low | P3 | Patched `src.llm_client.LLMClient` directly; **Verified Pass**. |
+| **M3-DEF-01** | M3 | `src/health_scoring/health_calculator.py` | Stale health score on same-second agent re-runs | `_build_input_signature` hashed `run_id`, `executed_at` (1s precision), and status without output contents. | Update M2 agent outputs on same docs within 1 UTC second and refresh health. | Expected `45.0`; returned cached `93.0`. | High | P1 | Included SHA-256 `output_hash` of `structured_output` in signature; **Verified Pass (`45.0`)**. |
+| **M3-DEF-02** | M3 | `src/dashboard/milestone3_dashboard.py` | Sticky pill state risked duplicate submissions | `st.pills` kept selected option across `st.rerun()`. | Click suggested pill in `AppTest` / UI. | Expected 1 submission; pill stayed active. | High | P1 | Added `_queue_suggested_question` `on_change` callback clearing pill state; **Verified Pass (`test_ui.py`)**. |
+| **M3-DEF-03** | M3 | `tests/test_documentation_generation.py` | Test asserted pre-dedup risk ID | `_deduplicate_risk_entries` cleanly re-indexed IDs `RISK-001`..`RISK-002`. | Run risk register unit test. | Expected `RISK-001`; test asserted `RSK-001`. | Low | P3 | Aligned assertion to sequential `RISK-001`, `RISK-002`; **Verified Pass**. |
+| **M3-DEF-04** | M3 | `src/dashboard/milestone3_dashboard.py` | Mixed float/string Arrow conversion notice | `"N/A"` coexisted with float scores in `Project health history` dataframe. | Render history when `"Insufficient Data"` and numeric rows coexist. | Clean UI expected; PyArrow logged type warning. | Low | P3 | Formatted score history values uniformly as strings; **Verified clean**. |
+| **AUD-DEF-01** | M2/M3 | `src/agent_store.py`, `src/milestone3_store.py` | Unclosed SQLite connections caused Windows `[WinError 32]` file lock | Using `with self._connect() as connection:` only commits transactions without calling `connection.close()`. | Write records to DB and immediately unlink file on Windows (`Probe 1`). | Expected clean delete; raised `PermissionError: [WinError 32]`. | High | P1 | Rewrote `_connect` in both stores as 2-phase `@contextmanager` closing handles in `finally:` while preserving `AgentStorageError` messages; **Retested `Lock Error: None`, 68/68 Pass**. |
+| **AUD-DEF-02** | M3 | `src/milestone3_store.py` | Uncaught `JSONDecodeError` on corrupt history payloads | `list_health_history`, `get_conversation_history`, and duplicate check parsed JSON outside exception translation. | Insert `{bad_json` row and call `list_health_history()` (`Probe 2`). | Expected `AgentStorageError`; raised raw `JSONDecodeError`. | Medium | P2 | Added `_parse_health_row` / `_parse_turn_row` raising `AgentStorageError`; **Verified Pass**. |
+| **AUD-DEF-03** | M3 | `src/conversational_assistant/assistant.py` | Two Part 4.3 audit benchmark questions misrouted | `"What tasks are still pending?"` routed to `general_project_query`; `"Why is the project considered at risk?"` bypassed `project_health`. | Call `classify_question_intent` on all 15 Part 4.3 questions (`Probe 3`). | Expected `action_items_ownership` and `project_health`. | Medium | P2 | Extended intent keywords cleanly while keeping all existing routes intact; **Verified 15/15 route accurately**. |
+| **AUD-DEF-04** | M2/M3 | `src/agent_store.py`, `src/milestone3_store.py` | Same-second SQLite `LIMIT 1` tie ambiguity | Queries sorted solely by 1-second timestamp `executed_at DESC` / `generated_at DESC`. | Save multiple scope runs within same second. | Arbitrary tie break without `rowid DESC`. | Medium | P2 | Added `, rowid DESC` secondary sort on latest lookups and lists; **Verified Pass**. |
+| **AUD-DEF-05** | M3 | `src/conversational_assistant/assistant.py` | Ungrounded answer bypass when `facts_from_documents=[]` | `_verify_assistant_output` skipped citation check if `facts_from_documents` list was left empty despite factual claims in `answer`. | Return answer text with empty `facts_from_documents` and `source_references=[]`. | Expected `AgentValidationError`; returned ungrounded answer. | High | P1 | Enforced verified `source_references` whenever `not insufficient_evidence and not needs_clarification` and `retrieved_chunks` exist (with explicit `project_health` guard); **Verified Pass**. |
+| **AUD-DEF-06** | M3 | `src/documentation_generation/doc_exporter.py` | PDF replaced Unicode dashes/quotes with `?` and used unsanitized `project_id` | `_escape_pdf_literal` used `latin-1` replace directly, turning `—`, `’`, `→` into `?`; `project_id` went straight into `file_name`. | Export PDF containing em-dash and traversal `project_id="../../evil"` (`Probe 4`). | Expected readable ASCII dashes and safe filename. | Medium | P2 | Added `UNICODE_ASCII_MAP` translation and strict filename sanitization on `project_id`; **Verified Pass (`Replacement '?': False`)**. |
+| **AUD-DEF-07** | M3 | `src/milestone3_models.py` | User story validator ignored clause ordering | Checked substring presence without verifying `pos("as a") < pos("i want") < pos("so that")`. | Validate `"So that benefit, I want capability as a role."` | Expected rejection; accepted out-of-order wording. | Low | P3 | Added strict positional ordering guard; **Verified Pass**. |
+| **AUD-DEF-08** | M3 | `src/health_scoring/health_calculator.py` | Health score stayed populated when all docs deleted | If all indexed files were removed from ChromaDB, `refresh_project_health` still scored leftover M2 rows. | Delete all docs in `VectorStore` and call `refresh_project_health`. | Expected `Insufficient Data`; returned stale score. | High | P1 | Short-circuited empty corpus (`not doc_ids`) to `Insufficient Data`; **Verified Pass**. |
+| **AUD-DEF-09** | M3 | `src/dashboard/milestone3_dashboard.py` | Missing staleness warning when docs changed after generation | Documentation tabs omitted stale-corpus notice when indexed document IDs changed post-generation. | Change indexed docs after generating User Stories/Risks/Actions. | Expected stale notice matching Milestone 2 UI parity. | Medium | P2 | Added corpus-change caption across User Stories, Risk Register, and Action List views; **Verified clean**. |

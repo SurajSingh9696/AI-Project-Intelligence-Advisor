@@ -125,6 +125,8 @@ def isolated_config(tmp_path: Path) -> AppConfig:
         uploads_dir=tmp_path / "data" / "uploads",
         vector_store_dir=tmp_path / "data" / "vector_store",
         model_cache_dir=project_root / "data" / "model_cache",
+        agent_results_db_path=tmp_path / "data" / "agent_results.db",
+        generated_docs_dir=tmp_path / "data" / "generated_documents",
         collection_name="test_project_documents",
         embedding_model_name="BAAI/bge-small-en-v1.5",
         chunk_size=260,

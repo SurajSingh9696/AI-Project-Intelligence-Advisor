@@ -11,10 +11,12 @@ htmlcov/
 data/uploads/
 data/vector_store/
 data/model_cache/
+data/generated_documents/
 data/*.log
 data/*.db
-reports/*
-!reports/.gitkeep
+reports/*.pdf
+reports/*.docx
+reports/*.tmp
 *.tmp
 .DS_Store
 Thumbs.db
