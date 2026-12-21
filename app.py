@@ -1,3 +1,6 @@
+from datetime import datetime, timezone
+import uuid
+
 import pandas as pd
 import streamlit as st
 
@@ -13,8 +16,13 @@ from src.dashboard.milestone3_dashboard import (
 from src.document_extractor import SUPPORTED_FILE_EXTENSIONS
 from src.embedding_service import EmbeddingService
 from src.exceptions import PipelineError
+from src.health_scoring.health_calculator import (
+    find_stale_agent_documents,
+    refresh_project_health,
+)
 from src.ingestion_pipeline import DocumentIngestionPipeline
 from src.llm_client import LLMClient
+from src.milestone3_models import IngestionAction, IngestionEventRecord
 from src.milestone3_store import Milestone3Store
 from src.models import IndexedDocumentSummary, IngestionResult, RetrievedChunk
 from src.retrieval_service import RetrievalService
@@ -150,7 +158,7 @@ def render_sidebar(config: AppConfig) -> tuple[int, float]:
             f"Blockers {config.health_weight_blockers:.0%}"
         )
         st.caption("Storage mode: Local ChromaDB + SQLite intelligence store")
-        st.caption("Milestones 1, 2 & 3: RAG, Agents, Docs, Health & Assistant")
+        st.caption("Milestones 1–4: Incremental RAG, Agents, Docs, Health, Assistant & Dashboard")
 
     return top_k, similarity_threshold
 
@@ -159,18 +167,19 @@ def render_workflow_overview(
     indexed_documents: list[IndexedDocumentSummary],
     total_chunks: int,
     config: AppConfig,
+    agent_store: AgentResultStore,
 ) -> None:
     st.title(config.app_name, anchor=False)
     st.caption(
-        "Unified AI Project Intelligence & Risk Advisor: Ingest project documents, retrieve RAG evidence, "
-        "run analysis agents, generate project documentation, track project health, and query the conversational assistant."
+        "Unified AI Project Intelligence & Risk Advisor: Ingest and incrementally update project documents, "
+        "retrieve RAG evidence, run intelligence agents, generate docs, track project health, query the assistant, and monitor insights."
     )
 
     with st.container(border=True):
         st.markdown(
-            ":blue-badge[1. Upload & Extract] -> :blue-badge[2. Chunk & Embed] "
+            ":blue-badge[1. Upload & Incremental Update] -> :blue-badge[2. Chunk & Embed] "
             "-> :green-badge[3. RAG Search] -> :violet-badge[4. Intelligence Agents] "
-            "-> :orange-badge[5. Docs, Health & Assistant]"
+            "-> :orange-badge[5. Docs, Health, Assistant & Insights]"
         )
 
     with st.container(horizontal=True):
@@ -190,6 +199,13 @@ def render_workflow_overview(
             border=True,
         )
 
+    stale_map = find_stale_agent_documents(indexed_documents, agent_store)
+    if indexed_documents and stale_map:
+        new_files = sorted({name for names in stale_map.values() for name in names})
+        st.caption(
+            f"Incremental update status: {', '.join(new_files)} searchable via RAG & Assistant; refresh Project Intelligence Agents or Insights Dashboard to recompute structured scope, risks, blockers, and health."
+        )
+
 
 def render_ingestion_outcomes(outcomes: list[tuple[str, str, IngestionResult | None, str | None]]) -> None:
     for file_name, state, result, error_message in outcomes:
@@ -202,14 +218,29 @@ def render_ingestion_outcomes(outcomes: list[tuple[str, str, IngestionResult | N
             st.error(f"{file_name}: {error_message}", icon=":material/error:")
 
 
+def _map_ingestion_action(result: IngestionResult) -> IngestionAction:
+    if result.status == "skipped_duplicate":
+        return "skipped_duplicate"
+    if result.status == "reprocessed":
+        return "reprocessed"
+    if result.replaced_document_id is not None:
+        return "replaced_version"
+    if result.is_incremental:
+        return "incremental_added"
+    return "indexed"
+
+
 def render_upload_section(
     ingestion_pipeline: DocumentIngestionPipeline,
     config: AppConfig,
+    vector_store: VectorStore,
+    agent_store: AgentResultStore,
+    milestone3_store: Milestone3Store,
 ) -> None:
     st.subheader("Upload and index project documents", anchor=False, icon=":material/upload_file:")
     st.caption(
         f"Supported formats: PDF, DOCX, CSV, TXT | Maximum file size: {config.max_file_size_mb} MB per file. "
-        "Documents and embeddings remain stored locally."
+        "Add new meeting notes or progress updates anytime without re-uploading prior files."
     )
 
     uploader_key = f"document_uploader_{st.session_state.uploader_revision}"
@@ -223,7 +254,12 @@ def render_upload_section(
     reprocess_existing = st.checkbox(
         "Reprocess if document is already indexed",
         value=False,
-        help="When enabled, an already indexed document is deleted and re-indexed with fresh chunks and embeddings.",
+        help="When enabled, an already indexed document is safely re-indexed with fresh chunks and embeddings.",
+    )
+    replace_same_name = st.checkbox(
+        "Replace prior indexed version when file name matches",
+        value=False,
+        help="Leave unchecked to preserve earlier files cleanly; enable only when replacing an older revision of the exact same filename.",
     )
 
     if uploaded_files:
@@ -256,7 +292,9 @@ def render_upload_section(
 
     if index_clicked and uploaded_files:
         outcomes: list[tuple[str, str, IngestionResult | None, str | None]] = []
+        any_kb_change = False
         for uploaded_file in uploaded_files:
+            now_utc = datetime.now(timezone.utc).isoformat(timespec="seconds")
             with st.status(
                 f"Processing '{uploaded_file.name}'...",
                 expanded=True,
@@ -268,6 +306,7 @@ def render_upload_section(
                         file_stream=uploaded_file,
                         declared_size_bytes=uploaded_file.size,
                         reprocess=reprocess_existing,
+                        replace_same_filename=replace_same_name,
                         status_callback=lambda message, box=status_box: box.write(message),
                     )
                     if result.status == "skipped_duplicate":
@@ -277,11 +316,24 @@ def render_upload_section(
                             expanded=False,
                         )
                     else:
+                        any_kb_change = True
                         status_box.update(
                             label=f"Indexed: {uploaded_file.name} ({result.chunk_count} chunks)",
                             state="complete",
                             expanded=False,
                         )
+                    milestone3_store.record_ingestion_event(
+                        IngestionEventRecord(
+                            event_id=f"evt_{uuid.uuid4().hex[:12]}",
+                            document_id=result.document_id,
+                            file_name=result.file_name,
+                            file_type=result.file_type,
+                            chunk_count=result.chunk_count,
+                            action=_map_ingestion_action(result),
+                            detail_message=result.message,
+                            recorded_at=result.ingestion_timestamp or now_utc,
+                        )
+                    )
                     outcomes.append((uploaded_file.name, "success", result, None))
                 except PipelineError as error:
                     status_box.update(
@@ -290,6 +342,18 @@ def render_upload_section(
                         expanded=True,
                     )
                     status_box.error(str(error))
+                    milestone3_store.record_ingestion_event(
+                        IngestionEventRecord(
+                            event_id=f"evt_{uuid.uuid4().hex[:12]}",
+                            document_id="none",
+                            file_name=uploaded_file.name,
+                            file_type=uploaded_file.name.rsplit(".", 1)[-1].upper() if "." in uploaded_file.name else "UNKNOWN",
+                            chunk_count=0,
+                            action="failed",
+                            detail_message=str(error),
+                            recorded_at=now_utc,
+                        )
+                    )
                     outcomes.append((uploaded_file.name, "error", None, str(error)))
                 except Exception:
                     status_box.update(
@@ -304,6 +368,14 @@ def render_upload_section(
                     status_box.error(unexpected_message)
                     outcomes.append((uploaded_file.name, "error", None, unexpected_message))
 
+        if any_kb_change:
+            refresh_project_health(
+                vector_store=vector_store,
+                agent_store=agent_store,
+                milestone3_store=milestone3_store,
+                config=config,
+            )
+
         st.session_state.last_ingestion_outcomes = outcomes
         st.session_state.last_management_notice = None
         st.session_state.last_search_response = None
@@ -317,6 +389,10 @@ def render_upload_section(
 def render_indexed_documents_section(
     ingestion_pipeline: DocumentIngestionPipeline,
     indexed_documents: list[IndexedDocumentSummary],
+    config: AppConfig,
+    vector_store: VectorStore,
+    agent_store: AgentResultStore,
+    milestone3_store: Milestone3Store,
 ) -> None:
     st.subheader("Indexed documents", anchor=False, icon=":material/database:")
     if not indexed_documents:
@@ -376,6 +452,19 @@ def render_indexed_documents_section(
                     state="complete",
                     expanded=False,
                 )
+            milestone3_store.record_ingestion_event(
+                IngestionEventRecord(
+                    event_id=f"evt_{uuid.uuid4().hex[:12]}",
+                    document_id=result.document_id,
+                    file_name=result.file_name,
+                    file_type=result.file_type,
+                    chunk_count=result.chunk_count,
+                    action="reprocessed",
+                    detail_message=result.message,
+                    recorded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                )
+            )
+            refresh_project_health(vector_store, agent_store, milestone3_store, config)
             st.session_state.last_management_notice = ("success", result.message)
             st.session_state.last_search_response = None
             st.session_state.last_search_error = None
@@ -386,9 +475,23 @@ def render_indexed_documents_section(
     if delete_clicked:
         try:
             deleted_count = ingestion_pipeline.delete_document(selected_document.document_id)
+            delete_msg = f"Removed '{selected_document.file_name}' ({deleted_count} chunk(s)) from the vector database."
+            milestone3_store.record_ingestion_event(
+                IngestionEventRecord(
+                    event_id=f"evt_{uuid.uuid4().hex[:12]}",
+                    document_id=selected_document.document_id,
+                    file_name=selected_document.file_name,
+                    file_type=selected_document.file_type,
+                    chunk_count=deleted_count,
+                    action="deleted",
+                    detail_message=delete_msg,
+                    recorded_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                )
+            )
+            refresh_project_health(vector_store, agent_store, milestone3_store, config)
             st.session_state.last_management_notice = (
                 "success",
-                f"Removed '{selected_document.file_name}' ({deleted_count} chunk(s)) from the vector database.",
+                delete_msg,
             )
             st.session_state.last_search_response = None
             st.session_state.last_search_error = None
@@ -400,6 +503,22 @@ def render_indexed_documents_section(
         notice_kind, notice_text = st.session_state.last_management_notice
         if notice_kind == "success":
             st.success(notice_text, icon=":material/check_circle:")
+
+    events = milestone3_store.list_ingestion_events(limit=15)
+    if events:
+        with st.expander(f"Incremental upload and update log ({len(events)})", icon=":material/history:"):
+            event_rows = [
+                {
+                    "Time (UTC)": evt.recorded_at,
+                    "File": evt.file_name,
+                    "Type": evt.file_type,
+                    "Action": evt.action,
+                    "Chunks": evt.chunk_count,
+                    "Details": evt.detail_message,
+                }
+                for evt in events
+            ]
+            st.dataframe(pd.DataFrame(event_rows), hide_index=True)
 
 
 def render_retrieved_chunk_card(rank: int, chunk: RetrievedChunk) -> None:
@@ -521,7 +640,7 @@ except PipelineError as load_error:
     st.error(str(load_error), icon=":material/error:")
     st.stop()
 
-render_workflow_overview(indexed_documents, total_chunks, app_config)
+render_workflow_overview(indexed_documents, total_chunks, app_config, agent_store)
 
 (
     knowledge_tab,
@@ -546,9 +665,22 @@ with knowledge_tab:
 
     with upload_col:
         with st.container(border=True):
-            render_upload_section(ingestion_pipeline, app_config)
+            render_upload_section(
+                ingestion_pipeline,
+                app_config,
+                vector_store,
+                agent_store,
+                milestone3_store,
+            )
         with st.container(border=True):
-            render_indexed_documents_section(ingestion_pipeline, indexed_documents)
+            render_indexed_documents_section(
+                ingestion_pipeline,
+                indexed_documents,
+                app_config,
+                vector_store,
+                agent_store,
+                milestone3_store,
+            )
 
     with search_col:
         with st.container(border=True):
@@ -603,4 +735,6 @@ with dashboard_tab:
         agent_store=agent_store,
         milestone3_store=milestone3_store,
         indexed_documents=indexed_documents,
+        retrieval_service=retrieval_service,
+        llm_client=llm_client,
     )

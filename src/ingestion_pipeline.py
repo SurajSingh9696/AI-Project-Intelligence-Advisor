@@ -61,6 +61,7 @@ class DocumentIngestionPipeline:
         extracted_document: ExtractedDocument,
         raw_bytes: bytes | None,
         reprocess: bool = False,
+        replace_same_filename: bool = False,
         status_callback: Callable[[str], None] | None = None,
     ) -> IngestionResult:
         document_id = self._build_document_id(extracted_document.file_hash)
@@ -84,6 +85,19 @@ class DocumentIngestionPipeline:
                 extracted_characters=sum(len(sec.text) for sec in extracted_document.sections),
             )
 
+        existing_chunk_total = self.vector_store.get_total_chunk_count()
+        is_incremental = not is_already_indexed and existing_chunk_total > 0
+
+        same_name_ids_to_replace: list[str] = []
+        if replace_same_filename and not is_already_indexed:
+            same_name_ids_to_replace = [
+                existing_id
+                for existing_id in self.vector_store.get_document_ids_by_filename(
+                    extracted_document.file_name
+                )
+                if existing_id != document_id
+            ]
+
         self._notify(status_callback, "Cleaning and chunking extracted text...")
         uploaded_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         document_chunks = build_document_chunks(
@@ -102,19 +116,53 @@ class DocumentIngestionPipeline:
             [chunk.text for chunk in document_chunks]
         )
 
+        rollback_snapshots: list[tuple[str, dict]] = []
         if is_already_indexed and reprocess:
-            self._notify(status_callback, "Replacing previous vectors for document...")
+            self._notify(status_callback, "Preparing safe replacement for existing vectors...")
+            rollback_snapshots.append(
+                (document_id, self.vector_store.export_document_snapshot(document_id))
+            )
             self.vector_store.delete_document(document_id)
 
-        self._notify(status_callback, "Saving vectors and metadata to ChromaDB...")
-        self.vector_store.add_chunks(document_chunks, chunk_embeddings)
+        try:
+            self._notify(status_callback, "Saving vectors and metadata to ChromaDB...")
+            self.vector_store.add_chunks(document_chunks, chunk_embeddings)
 
-        if raw_bytes is not None:
-            self._persist_uploaded_bytes(document_id, extracted_document.file_name, raw_bytes)
+            if raw_bytes is not None:
+                self._persist_uploaded_bytes(document_id, extracted_document.file_name, raw_bytes)
+        except Exception:
+            try:
+                self.vector_store.delete_document(document_id)
+                for _, snapshot in rollback_snapshots:
+                    self.vector_store.restore_document_snapshot(snapshot)
+            except Exception:
+                logger.exception("Failed restoring previous vector state for '%s'.", document_id)
+            raise
+
+        replaced_document_id: str | None = None
+        if same_name_ids_to_replace:
+            self._notify(
+                status_callback,
+                f"Removing prior revision(s) of '{extracted_document.file_name}'...",
+            )
+            for old_doc_id in same_name_ids_to_replace:
+                self.vector_store.delete_document(old_doc_id)
+                self._remove_saved_file(old_doc_id)
+            replaced_document_id = same_name_ids_to_replace[0]
 
         extracted_characters = sum(len(section.text) for section in extracted_document.sections)
-        status_value = "reprocessed" if is_already_indexed else "indexed"
-        action_verb = "Reprocessed and updated" if is_already_indexed else "Indexed"
+        if is_already_indexed:
+            status_value = "reprocessed"
+            action_verb = "Reprocessed and updated"
+        elif replaced_document_id is not None:
+            status_value = "indexed"
+            action_verb = "Replaced prior version and indexed"
+        elif is_incremental:
+            status_value = "indexed"
+            action_verb = "Incrementally indexed"
+        else:
+            status_value = "indexed"
+            action_verb = "Indexed"
 
         return IngestionResult(
             status=status_value,
@@ -127,6 +175,9 @@ class DocumentIngestionPipeline:
             file_type=extracted_document.file_type,
             chunk_count=len(document_chunks),
             extracted_characters=extracted_characters,
+            is_incremental=is_incremental,
+            replaced_document_id=replaced_document_id,
+            ingestion_timestamp=uploaded_at,
         )
 
     def ingest_bytes(
@@ -134,6 +185,7 @@ class DocumentIngestionPipeline:
         file_name: str,
         file_bytes: bytes,
         reprocess: bool = False,
+        replace_same_filename: bool = False,
         status_callback: Callable[[str], None] | None = None,
     ) -> IngestionResult:
         self._notify(status_callback, f"Validating and extracting text from '{file_name}'...")
@@ -146,6 +198,7 @@ class DocumentIngestionPipeline:
             extracted_document=extracted_document,
             raw_bytes=file_bytes,
             reprocess=reprocess,
+            replace_same_filename=replace_same_filename,
             status_callback=status_callback,
         )
 
@@ -155,6 +208,7 @@ class DocumentIngestionPipeline:
         file_stream: BinaryIO,
         declared_size_bytes: int | None = None,
         reprocess: bool = False,
+        replace_same_filename: bool = False,
         status_callback: Callable[[str], None] | None = None,
     ) -> IngestionResult:
         safe_name = sanitize_filename(file_name)
@@ -167,6 +221,7 @@ class DocumentIngestionPipeline:
             file_name=safe_name,
             file_bytes=file_bytes,
             reprocess=reprocess,
+            replace_same_filename=replace_same_filename,
             status_callback=status_callback,
         )
 
@@ -174,6 +229,7 @@ class DocumentIngestionPipeline:
         self,
         file_path: Path,
         reprocess: bool = False,
+        replace_same_filename: bool = False,
         status_callback: Callable[[str], None] | None = None,
     ) -> IngestionResult:
         if not file_path.is_file():
@@ -189,6 +245,7 @@ class DocumentIngestionPipeline:
                 file_stream=file_handle,
                 declared_size_bytes=file_size_bytes,
                 reprocess=reprocess,
+                replace_same_filename=replace_same_filename,
                 status_callback=status_callback,
             )
 

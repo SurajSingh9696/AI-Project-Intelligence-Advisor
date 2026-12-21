@@ -17,6 +17,7 @@ from src.milestone3_models import (
     GeneratedDocType,
     GeneratedDocumentRecord,
     HealthAssessment,
+    IngestionEventRecord,
 )
 
 logger = logging.getLogger(__name__)
@@ -106,6 +107,27 @@ class Milestone3Store:
                     """
                     CREATE INDEX IF NOT EXISTS idx_health_lookup
                     ON health_assessments (project_id, calculated_at DESC)
+                    """
+                )
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS ingestion_events (
+                        event_id TEXT PRIMARY KEY,
+                        project_id TEXT NOT NULL,
+                        document_id TEXT NOT NULL,
+                        file_name TEXT NOT NULL,
+                        file_type TEXT NOT NULL,
+                        chunk_count INTEGER NOT NULL,
+                        action TEXT NOT NULL,
+                        detail_message TEXT NOT NULL,
+                        recorded_at TEXT NOT NULL
+                    )
+                    """
+                )
+                connection.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_ingestion_events_lookup
+                    ON ingestion_events (project_id, recorded_at DESC)
                     """
                 )
                 connection.execute(
@@ -427,3 +449,81 @@ class Milestone3Store:
         except sqlite3.Error as error:
             logger.exception("Failed clearing conversation history.")
             raise AgentStorageError("Could not clear conversation history.") from error
+
+    def record_ingestion_event(
+        self,
+        event: IngestionEventRecord,
+    ) -> IngestionEventRecord:
+        try:
+            with self._connect() as connection:
+                connection.execute(
+                    """
+                    INSERT INTO ingestion_events (
+                        event_id,
+                        project_id,
+                        document_id,
+                        file_name,
+                        file_type,
+                        chunk_count,
+                        action,
+                        detail_message,
+                        recorded_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        event.event_id or f"evt_{uuid.uuid4().hex[:12]}",
+                        event.project_id,
+                        event.document_id,
+                        event.file_name,
+                        event.file_type,
+                        event.chunk_count,
+                        event.action,
+                        event.detail_message,
+                        event.recorded_at,
+                    ),
+                )
+        except sqlite3.Error as error:
+            logger.exception("Failed saving ingestion event.")
+            raise AgentStorageError("Could not persist ingestion history.") from error
+
+        return event
+
+    def list_ingestion_events(
+        self, project_id: str = "default_project", limit: int = 25
+    ) -> list[IngestionEventRecord]:
+        try:
+            with self._connect() as connection:
+                rows = connection.execute(
+                    """
+                    SELECT * FROM ingestion_events
+                    WHERE project_id = ?
+                    ORDER BY recorded_at DESC, rowid DESC
+                    LIMIT ?
+                    """,
+                    (project_id, limit),
+                ).fetchall()
+        except sqlite3.Error as error:
+            logger.exception("Failed listing ingestion events.")
+            raise AgentStorageError("Could not load ingestion history.") from error
+
+        events: list[IngestionEventRecord] = []
+        for row in rows:
+            try:
+                events.append(
+                    IngestionEventRecord(
+                        event_id=str(row["event_id"]),
+                        project_id=str(row["project_id"]),
+                        document_id=str(row["document_id"]),
+                        file_name=str(row["file_name"]),
+                        file_type=str(row["file_type"]),
+                        chunk_count=int(row["chunk_count"]),
+                        action=row["action"],
+                        detail_message=str(row["detail_message"]),
+                        recorded_at=str(row["recorded_at"]),
+                    )
+                )
+            except (ValidationError, ValueError, TypeError) as error:
+                logger.exception("Stored ingestion event record is malformed.")
+                raise AgentStorageError("Stored ingestion history record is corrupted.") from error
+        return events

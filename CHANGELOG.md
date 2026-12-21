@@ -2,6 +2,20 @@
 
 All notable changes to **AI Project Intelligence & Risk Advisor** are documented in this file.
 
+## [Milestone 4] - 2026-12-14
+
+### Added
+- **Incremental Document Upload & Atomic Rollback (`src/models.py`, `src/vector_store.py`, `src/ingestion_pipeline.py`, `src/milestone3_store.py`, `app.py`)**:
+  - Extended `IngestionResult` with `is_incremental`, `replaced_document_id`, and `ingestion_timestamp` while keeping existing `"indexed"`, `"reprocessed"`, and `"skipped_duplicate"` statuses intact.
+  - Added `replace_same_filename` (default `False` to prevent silent overwrites), mid-batch `VectorStore.add_chunks` rollback on failure, and `export_document_snapshot` / `restore_document_snapshot` protection when reprocessing existing documents.
+  - Added `IngestionEventRecord` and persistent SQLite table `ingestion_events`, automatic `refresh_project_health` synchronization, workflow stale notices, and an expandable **Incremental upload and update log** inside `app.py`.
+- **Completed Project Insights & Risk Summary Dashboard (`src/health_scoring/health_calculator.py`, `src/dashboard/milestone3_dashboard.py`)**:
+  - Added `find_stale_agent_documents` comparing latest agent run scopes against indexed ChromaDB documents.
+  - Completed `render_project_insights_dashboard` with empty-state guidance, incremental staleness warnings, **"Refresh dashboard intelligence"** & **"Recalculate dashboard health"** actions, dimension health progress bars, Key Deliverables & Milestone Progress tables, Risk Severity chart, Dependency Gaps, Pending Blockers/Decisions/Action Items tables, and supporting risk evidence expanders.
+- **End-to-End Tests, Technical Docs & Demonstration Guide (`tests/`, `docs/`, `reports/`)**:
+  - Added `tests/test_milestone4_incremental_and_dashboard.py` (3 E2E/rollback/persistence tests) and extended `tests/test_ui.py` with incremental stale-banner & dashboard refresh UI verification (**72 passed, 0 failed**).
+  - Added `docs/Milestone_4_Technical_Documentation.md` and `docs/Final_Demonstration_Guide.md`, and updated `reports/Final_Project_Completion_Report.md` through Milestone 4.
+
 ## [Milestone 3] - 2026-12-06
 
 ### Added

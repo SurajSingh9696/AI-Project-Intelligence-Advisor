@@ -114,3 +114,11 @@ Managed across `AgentResultStore` (`src/agent_store.py`) and `Milestone3Store` (
 - **`generated_documents`:** `generation_id` (`TEXT PRIMARY KEY`), `doc_type`, `project_id`, `scope_hash`, `source_document_ids_json`, `source_document_names_json`, `structured_output_json`, `generated_at`, `model_identifier`, `status`, `error_message`.
 - **`health_assessments`:** `assessment_id` (`TEXT PRIMARY KEY`), `project_id`, `input_signature`, `overall_health_score` (`REAL`), `health_category`, `scope_clarity_score` (`REAL`), `timeline_risk_score` (`REAL`), `blocker_count` (`INTEGER`), `assessment_json`, `calculated_at`.
 - **`conversation_messages`:** `turn_id` (`TEXT PRIMARY KEY`), `project_id`, `sequence_number` (`INTEGER`), `role`, `content`, `payload_json`, `created_at`.
+- **`ingestion_events`:** `event_id` (`TEXT PRIMARY KEY`), `project_id`, `document_id`, `file_name`, `file_type`, `chunk_count` (`INTEGER`), `action` (`"indexed" | "incremental_added" | "reprocessed" | "replaced_version" | "skipped_duplicate" | "deleted" | "failed"`), `detail_message`, `recorded_at`.
+
+---
+
+## 9. Milestone 4 Incremental Upload Models (`src/models.py`, `src/milestone3_models.py`)
+
+- **`IngestionResult`:** `status`, `message`, `document_id`, `file_name`, `file_type`, `chunk_count`, `extracted_characters`, `is_incremental: bool = False`, `replaced_document_id: str | None = None`, `ingestion_timestamp: str = ""`.
+- **`IngestionEventRecord`:** `event_id`, `project_id`, `document_id`, `file_name`, `file_type`, `chunk_count`, `action: IngestionAction`, `detail_message`, `recorded_at` (ISO-8601 validated).

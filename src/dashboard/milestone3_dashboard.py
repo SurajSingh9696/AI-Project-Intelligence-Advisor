@@ -10,6 +10,9 @@ from src.agent_models import (
     SourceReference,
 )
 from src.agent_store import AgentResultStore
+from src.agents.blocker_action_agent import analyze_blockers_and_actions
+from src.agents.risk_detection_agent import identify_project_risks
+from src.agents.scope_extraction_agent import extract_project_scope
 from src.config import AppConfig, has_llm_credentials
 from src.documentation_generation.doc_exporter import (
     ExportFormat,
@@ -35,7 +38,10 @@ from src.models import IndexedDocumentSummary
 from src.retrieval_service import RetrievalService
 from src.vector_store import VectorStore
 from src.conversational_assistant.assistant import answer_project_question
-from src.health_scoring.health_calculator import refresh_project_health
+from src.health_scoring.health_calculator import (
+    find_stale_agent_documents,
+    refresh_project_health,
+)
 
 SUGGESTED_QUESTIONS = [
     "Are we on track?",
@@ -635,15 +641,91 @@ def render_project_insights_dashboard(
     agent_store: AgentResultStore,
     milestone3_store: Milestone3Store,
     indexed_documents: list[IndexedDocumentSummary],
+    retrieval_service: RetrievalService | None = None,
+    llm_client: StructuredLLMClient | None = None,
 ) -> None:
     st.header("Project Insights and Risk Summary Dashboard", anchor=False, icon=":material/dashboard:")
     st.caption(
-        "Consolidated executive view across Milestone 1 indexed documents, Milestone 2 agent outputs, Milestone 3 health scoring, and generated documentation."
+        "Consolidated executive view connected to live ChromaDB knowledge base, Milestone 2 agents, Milestone 3 health scoring, and generated documentation."
     )
 
-    scope_run = agent_store.get_latest_run("scope_extraction")
-    risk_run = agent_store.get_latest_run("risk_forecasting")
-    blocker_run = agent_store.get_latest_run("blocker_action")
+    if not indexed_documents:
+        st.info(
+            "No project documents are indexed yet. Upload PDF, DOCX, CSV, or TXT files in 'Document Upload & Knowledge Base' to populate live project insights.",
+            icon=":material/info:",
+        )
+
+    stale_map = find_stale_agent_documents(indexed_documents, agent_store)
+    if indexed_documents and stale_map:
+        pending_files = sorted({name for names in stale_map.values() for name in names})
+        st.warning(
+            f"Knowledge base updated: {', '.join(pending_files)} not yet included across all agent outputs ({len(stale_map)}/3 agent area(s) need refresh).",
+            icon=":material/sync_problem:",
+        )
+
+    action_cols = st.columns([1.4, 1.2, 2], vertical_alignment="center")
+    with action_cols[0]:
+        refresh_all_clicked = st.button(
+            "Refresh dashboard intelligence",
+            type="primary",
+            icon=":material/autorenew:",
+            key="dashboard_refresh_all_btn",
+            disabled=not indexed_documents or retrieval_service is None or llm_client is None,
+        )
+    with action_cols[1]:
+        recalc_health_clicked = st.button(
+            "Recalculate dashboard health",
+            icon=":material/refresh:",
+            key="dashboard_recalc_health_btn",
+            disabled=not indexed_documents,
+        )
+    with action_cols[2]:
+        if indexed_documents and not has_llm_credentials(config):
+            st.caption(
+                f"LLM credentials not configured for '{config.llm_provider}'; deterministic health recalculation works offline."
+            )
+
+    if refresh_all_clicked and retrieval_service is not None and llm_client is not None:
+        with st.status("Refreshing Scope, Risk, Blocker, and Project Health...", expanded=True) as status_box:
+            try:
+                status_box.write("Running Scope and Deliverable Extraction Agent...")
+                extract_project_scope(retrieval_service, llm_client, agent_store, config)
+                status_box.write("Running Risk Detection and Delivery Forecasting Agent...")
+                identify_project_risks(retrieval_service, llm_client, agent_store, config)
+                status_box.write("Running Blocker and Action Item Identification Agent...")
+                analyze_blockers_and_actions(retrieval_service, llm_client, agent_store, config)
+                status_box.write("Recalculating deterministic project health score...")
+                refresh_project_health(
+                    vector_store=vector_store,
+                    agent_store=agent_store,
+                    milestone3_store=milestone3_store,
+                    config=config,
+                    force_recalculate=True,
+                )
+                status_box.update(
+                    label="Dashboard intelligence refreshed",
+                    state="complete",
+                    expanded=False,
+                )
+                st.rerun()
+            except PipelineError as error:
+                status_box.update(label="Dashboard refresh failed", state="error", expanded=True)
+                st.error(str(error), icon=":material/error:")
+
+    try:
+        health = refresh_project_health(
+            vector_store=vector_store,
+            agent_store=agent_store,
+            milestone3_store=milestone3_store,
+            config=config,
+            force_recalculate=recalc_health_clicked,
+        )
+        scope_run = agent_store.get_latest_run("scope_extraction")
+        risk_run = agent_store.get_latest_run("risk_forecasting")
+        blocker_run = agent_store.get_latest_run("blocker_action")
+    except PipelineError as error:
+        st.error(f"Could not load dashboard metrics: {error}", icon=":material/error:")
+        return
 
     scope_result = (
         ScopeExtractionResult.model_validate(scope_run.structured_output)
@@ -660,33 +742,6 @@ def render_project_insights_dashboard(
         if blocker_run and blocker_run.processing_status == "completed" and blocker_run.structured_output
         else None
     )
-
-    health = refresh_project_health(
-        vector_store=vector_store,
-        agent_store=agent_store,
-        milestone3_store=milestone3_store,
-        config=config,
-    )
-
-    with st.container(border=True):
-        st.subheader("Project overview", anchor=False)
-        st.write(f"**Project:** {config.app_name}")
-        if scope_result is None:
-            st.info("Scope overview is unavailable until Scope Extraction runs on indexed documents.")
-        else:
-            st.write(scope_result.project_overview)
-            completed_milestones = sum(
-                1 for item in scope_result.milestones if item.is_explicitly_completed
-            )
-            with st.container(horizontal=True):
-                st.metric("Indexed documents", value=len(indexed_documents), border=True)
-                st.metric("Objectives", value=len(scope_result.project_goals) + len(scope_result.objectives), border=True)
-                st.metric("Deliverables", value=len(scope_result.deliverables), border=True)
-                st.metric(
-                    "Milestones completed",
-                    value=f"{completed_milestones}/{len(scope_result.milestones)}" if scope_result.milestones else "Unavailable",
-                    border=True,
-                )
 
     with st.container(border=True):
         st.subheader("Project health summary", anchor=False)
@@ -713,25 +768,134 @@ def render_project_insights_dashboard(
                 border=True,
             )
 
+        calculated_dims = [dim for dim in health.dimensions if dim.status == "calculated"]
+        if calculated_dims:
+            dim_cols = st.columns(len(calculated_dims), gap="medium")
+            for idx, dim in enumerate(calculated_dims):
+                with dim_cols[idx]:
+                    title = dim.dimension_name.replace("_", " ").title()
+                    contrib = dim.normalized_health_contribution or 0.0
+                    st.caption(f"{title} (Weight {dim.weight:.0%}): health contribution `{contrib:.1f}/100`")
+                    st.progress(max(0, min(100, int(round(contrib)))))
+
+        with st.expander("Health rationale, formula, and missing signals"):
+            st.caption(f"Calculated (UTC): `{health.calculated_at}`")
+            st.write(health.formula_description)
+            for reason in health.main_reasons:
+                st.write(f"- {reason}")
+            for gap in health.missing_information:
+                st.warning(gap, icon=":material/help:")
+
+    with st.container(border=True):
+        st.subheader("Extracted scope, deliverables, and milestone progress", anchor=False)
+        st.write(f"**Project:** {config.app_name}")
+        if scope_result is None:
+            st.info("Scope overview is unavailable until Scope Extraction runs on indexed documents.")
+            with st.container(horizontal=True):
+                st.metric("Indexed documents", value=len(indexed_documents), border=True)
+                st.metric("Objectives", value="Unavailable", border=True)
+                st.metric("Deliverables", value="Unavailable", border=True)
+                st.metric("Milestones completed", value="Unavailable", border=True)
+        else:
+            st.write(scope_result.project_overview)
+            completed_milestones = sum(
+                1 for item in scope_result.milestones if item.is_explicitly_completed
+            )
+            with st.container(horizontal=True):
+                st.metric("Indexed documents", value=len(indexed_documents), border=True)
+                st.metric("Objectives", value=len(scope_result.project_goals) + len(scope_result.objectives), border=True)
+                st.metric("Deliverables", value=len(scope_result.deliverables), border=True)
+                st.metric(
+                    "Milestones completed",
+                    value=f"{completed_milestones}/{len(scope_result.milestones)}" if scope_result.milestones else "Unavailable",
+                    border=True,
+                )
+
+            scope_detail_cols = st.columns(2, gap="large")
+            with scope_detail_cols[0]:
+                st.markdown("**Key deliverables**")
+                if scope_result.deliverables:
+                    deliverable_rows = [
+                        {
+                            "Deliverable": item.name,
+                            "Category": item.category,
+                            "Source": item.source_document,
+                        }
+                        for item in scope_result.deliverables
+                    ]
+                    st.dataframe(pd.DataFrame(deliverable_rows), hide_index=True)
+                else:
+                    st.caption("No explicit deliverables extracted yet.")
+            with scope_detail_cols[1]:
+                st.markdown("**Milestone progress**")
+                if scope_result.milestones:
+                    milestone_rows = [
+                        {
+                            "Milestone": item.milestone_name,
+                            "Planned End": item.end_date or "Not stated",
+                            "Status": item.completion_status,
+                            "Completed": "Yes" if item.is_explicitly_completed else "No",
+                        }
+                        for item in scope_result.milestones
+                    ]
+                    st.dataframe(pd.DataFrame(milestone_rows), hide_index=True)
+                else:
+                    st.caption("No milestones extracted yet.")
+
     summary_cols = st.columns(2, gap="large")
     with summary_cols[0]:
         with st.container(border=True):
             st.subheader("Risk summary", anchor=False)
-            if risk_result is None or not risk_result.schedule_risks:
+            if risk_result is None:
                 st.info("No risk findings stored yet.")
             else:
-                st.caption(f"Delivery outlook: `{risk_result.delivery_forecast.outlook}`")
-                risk_rows = [
-                    {
-                        "Risk": risk.risk_title,
-                        "Category": risk.category,
-                        "Severity": risk.severity,
-                        "Mitigation (AI)": risk.recommended_mitigation,
-                        "Source": risk.source_document,
+                st.caption(
+                    f"Delivery outlook: `{risk_result.delivery_forecast.outlook}` — {risk_result.delivery_forecast.rationale}"
+                )
+                if risk_result.schedule_risks:
+                    severity_order = ("Critical", "High", "Medium", "Low")
+                    severity_counts = {
+                        level: sum(1 for r in risk_result.schedule_risks if r.severity == level)
+                        for level in severity_order
                     }
-                    for risk in risk_result.schedule_risks
-                ]
-                st.dataframe(pd.DataFrame(risk_rows), hide_index=True)
+                    chart_df = pd.DataFrame(
+                        {"Risks": [severity_counts[level] for level in severity_order]},
+                        index=list(severity_order),
+                    )
+                    st.bar_chart(chart_df, height=160)
+                    risk_rows = [
+                        {
+                            "Risk": risk.risk_title,
+                            "Category": risk.category,
+                            "Severity": risk.severity,
+                            "Origin": risk.source_origin if hasattr(risk, "source_origin") else risk.origin,
+                            "Mitigation (AI)": risk.recommended_mitigation,
+                            "Source": risk.source_document,
+                        }
+                        for risk in risk_result.schedule_risks
+                    ]
+                    st.dataframe(pd.DataFrame(risk_rows), hide_index=True)
+                    with st.expander("Supporting risk evidence"):
+                        for risk in risk_result.schedule_risks:
+                            st.markdown(f"**{risk.risk_title}** (`{risk.severity}`)")
+                            for ref in risk.source_references:
+                                st.caption(f"{ref.file_name} | {ref.source_location} | {ref.chunk_id}")
+                                st.write(ref.evidence_excerpt)
+                else:
+                    st.info("No schedule risks detected in analyzed documents.")
+
+                if risk_result.dependency_gaps:
+                    st.markdown("**Dependency gaps**")
+                    gap_rows = [
+                        {
+                            "Deliverable": gap.related_task_or_deliverable,
+                            "Type": gap.gap_type,
+                            "Owner": gap.responsible_person or "Unassigned",
+                            "Impact": gap.potential_impact,
+                        }
+                        for gap in risk_result.dependency_gaps
+                    ]
+                    st.dataframe(pd.DataFrame(gap_rows), hide_index=True)
 
     with summary_cols[1]:
         with st.container(border=True):
@@ -764,6 +928,43 @@ def render_project_insights_dashboard(
                     st.metric("Overdue actions", value=len(overdue_actions), border=True)
                     st.metric("Unassigned actions", value=len(unassigned_actions), border=True)
 
+                if blocker_result.unresolved_blockers:
+                    st.markdown("**Pending blockers**")
+                    blocker_rows = [
+                        {
+                            "Blocker": b.blocker_title,
+                            "Category": b.category,
+                            "Area": b.related_task_or_milestone,
+                            "Owner": b.responsible_person or "Unassigned",
+                            "Status": b.current_status,
+                            "Source": b.source_document,
+                        }
+                        for b in blocker_result.unresolved_blockers
+                    ]
+                    st.dataframe(pd.DataFrame(blocker_rows), hide_index=True)
+
+                if blocker_result.assigned_action_items:
+                    st.markdown("**Action items**")
+                    action_rows = [
+                        {
+                            "Action": item.action_description,
+                            "Owner": item.assigned_person or "Unassigned",
+                            "Due Date": item.due_date or "Unknown",
+                            "Priority": item.priority,
+                            "Status": item.status,
+                            "Source": ", ".join(item.source_documents),
+                        }
+                        for item in blocker_result.assigned_action_items
+                    ]
+                    st.dataframe(pd.DataFrame(action_rows), hide_index=True)
+
+                if blocker_result.pending_decisions:
+                    st.markdown("**Pending decisions**")
+                    for decision in blocker_result.pending_decisions:
+                        st.caption(
+                            f"- {decision.decision_description} ({decision.decision_status}) — Source: {decision.source_document}"
+                        )
+
     with st.container(border=True):
         st.subheader("Generated documentation access", anchor=False)
         doc_records = [
@@ -781,3 +982,6 @@ def render_project_insights_dashboard(
             for label, record in doc_records
         ]
         st.dataframe(pd.DataFrame(doc_rows), hide_index=True)
+        st.caption(
+            "Open the 'Documentation Generation' tab to view full narrative details and download Markdown, CSV, DOCX, or PDF exports."
+        )

@@ -1,6 +1,6 @@
 # System Architecture — AI Project Intelligence & Risk Advisor
 
-This document describes the complete unified system architecture spanning **Milestone 1** (Document Ingestion & RAG Foundation), **Milestone 2** (Project Intelligence Agents), and **Milestone 3** (Documentation Generation, Project Health Scoring, Conversational Assistant, and Unified Insights Dashboard).
+This document describes the complete unified system architecture spanning **Milestone 1** (Document Ingestion & RAG Foundation), **Milestone 2** (Project Intelligence Agents), **Milestone 3** (Documentation Generation, Project Health Scoring, Conversational Assistant), and **Milestone 4** (Incremental Document Upload & Executive Project Insights and Risk Summary Dashboard).
 
 ## Architecture Diagram
 
@@ -97,4 +97,12 @@ flowchart TD
 3. **Conversational Project Intelligence Assistant (`src/conversational_assistant/assistant.py`):**
    - Integrates question intent classification, multi-turn history expansion, RAG retrieval, Milestone 2/3 intelligence summaries, anti-fabrication citation checks, and SQLite conversation history persistence.
 4. **Unified 6-Tab Executive Experience (`src/dashboard/milestone3_dashboard.py`, `app.py`):**
-   - Organizes all Milestone 1, 2, and 3 modules plus the consolidated **Project Insights Dashboard** inside a clean six-tab Streamlit interface backed by unified SQLite persistence (`Milestone3Store`, `AgentResultStore`) and ChromaDB (`VectorStore`).
+   - Organizes all Milestone 1, 2, 3, and 4 modules plus the consolidated **Project Insights Dashboard** inside a clean six-tab Streamlit interface backed by unified SQLite persistence (`Milestone3Store`, `AgentResultStore`) and ChromaDB (`VectorStore`).
+
+## Milestone 4 Incremental Upload & Dashboard Sync Additions
+
+1. **Incremental Knowledge-Base Ingestion & Recovery (`src/ingestion_pipeline.py`, `src/vector_store.py`, `src/milestone3_store.py`):**
+   - Detects existing corpus size (`get_total_chunk_count() > 0`) to classify new arrivals (`is_incremental=True`) while keeping existing chunks and uploads untouched.
+   - Protects reprocess and large multi-batch writes via rollback (`export_document_snapshot` / `restore_document_snapshot` and mid-batch ID rollback on failure), and persists audit logs in `ingestion_events`.
+2. **Staleness Detection & Dashboard Refresh (`src/health_scoring/health_calculator.py`, `src/dashboard/milestone3_dashboard.py`):**
+   - `find_stale_agent_documents` flags newly indexed files missing from latest Milestone 2 agent scopes, triggers dashboard sync banners, and offers one-click **Refresh dashboard intelligence** and offline **Recalculate dashboard health** controls alongside full deliverables, milestone progress, risk severity distribution, dependency gaps, blockers, and action item tables.

@@ -73,6 +73,64 @@ class VectorStore:
             logger.exception("Failed looking up document ID by hash.")
             raise VectorStoreError("Could not look up existing document metadata.") from error
 
+    def get_document_ids_by_filename(self, file_name: str) -> list[str]:
+        try:
+            result = self._collection.get(
+                where={"file_name": file_name},
+                include=["metadatas"],
+            )
+            metadatas = result.get("metadatas") or []
+            doc_ids = {
+                str(meta.get("document_id", "")).strip()
+                for meta in metadatas
+                if meta and str(meta.get("document_id", "")).strip()
+            }
+            return sorted(doc_ids)
+        except Exception as error:
+            logger.exception("Failed looking up document IDs for '%s'.", file_name)
+            raise VectorStoreError("Could not look up existing document metadata.") from error
+
+    def export_document_snapshot(self, document_id: str) -> dict[str, Any]:
+        try:
+            result = self._collection.get(
+                where={"document_id": document_id},
+                include=["documents", "embeddings", "metadatas"],
+            )
+            raw_ids = result.get("ids")
+            raw_docs = result.get("documents")
+            raw_embeddings = result.get("embeddings")
+            raw_metas = result.get("metadatas")
+            return {
+                "ids": list(raw_ids) if raw_ids is not None else [],
+                "documents": list(raw_docs) if raw_docs is not None else [],
+                "embeddings": (
+                    [[float(value) for value in emb] for emb in raw_embeddings]
+                    if raw_embeddings is not None
+                    else []
+                ),
+                "metadatas": list(raw_metas) if raw_metas is not None else [],
+            }
+        except Exception as error:
+            logger.exception("Failed snapshotting document '%s'.", document_id)
+            raise VectorStoreError("Could not prepare rollback snapshot from vector store.") from error
+
+    def restore_document_snapshot(self, snapshot: dict[str, Any]) -> None:
+        ids = snapshot.get("ids") or []
+        if not ids:
+            return
+        try:
+            for start in range(0, len(ids), UPSERT_BATCH_SIZE):
+                end = start + UPSERT_BATCH_SIZE
+                self._collection.upsert(
+                    ids=ids[start:end],
+                    documents=(snapshot.get("documents") or [])[start:end],
+                    embeddings=(snapshot.get("embeddings") or [])[start:end],
+                    metadatas=(snapshot.get("metadatas") or [])[start:end],
+                )
+        except Exception as error:
+            logger.exception("Failed restoring vector snapshot during rollback.")
+            raise VectorStoreError("Could not restore previous vectors after failure.") from error
+
     def add_chunks(
         self,
         document_chunks: list[DocumentChunk],
@@ -108,16 +166,24 @@ class VectorStore:
             embeddings.append(embedding)
             metadatas.append(metadata)
 
+        upserted_ids: list[str] = []
         try:
             for start in range(0, len(ids), UPSERT_BATCH_SIZE):
                 end = start + UPSERT_BATCH_SIZE
+                batch_ids = ids[start:end]
                 self._collection.upsert(
-                    ids=ids[start:end],
+                    ids=batch_ids,
                     documents=documents[start:end],
                     embeddings=embeddings[start:end],
                     metadatas=metadatas[start:end],
                 )
+                upserted_ids.extend(batch_ids)
         except Exception as error:
+            if upserted_ids:
+                try:
+                    self._collection.delete(ids=upserted_ids)
+                except Exception:
+                    logger.exception("Failed rolling back partial vector batch upsert.")
             logger.exception("Failed storing chunks in ChromaDB.")
             raise VectorStoreError(
                 "Could not save document embeddings to the vector database."

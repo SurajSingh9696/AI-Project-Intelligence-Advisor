@@ -1,16 +1,21 @@
 # Internal Service & Interface Documentation — AI Project Intelligence & Risk Advisor
 
-> **Architecture Note:** This application is a unified local Python/Streamlit web application (`app.py`) rather than an HTTP microservice server. Therefore, it does not expose public REST API endpoints. Below are the implemented internal Python service interfaces spanning **Milestone 1**, **Milestone 2**, and **Milestone 3**.
+> **Architecture Note:** This application is a unified local Python/Streamlit web application (`app.py`) rather than an HTTP microservice server. Therefore, it does not expose public REST API endpoints. Below are the implemented internal Python service interfaces spanning **Milestone 1** through **Milestone 4**.
 
 ---
 
-## 1. Milestone 1 Ingestion & Retrieval Interfaces
+## 1. Milestone 1 & Incremental Upload Interfaces
 
-### `DocumentIngestionPipeline.ingest_stream(...)` & `.ingest_file_path(...)`
+### `DocumentIngestionPipeline.ingest_stream(...)` & `.ingest_file_path(...)` & `.ingest_bytes(...)`
 - **Module:** `src/ingestion_pipeline.py`
-- **Parameters (`ingest_stream`):** `file_name: str`, `file_stream: BinaryIO`, `declared_size_bytes: int | None = None`, `reprocess: bool = False`, `status_callback: Callable[[str], None] | None = None`
-- **Returns:** `IngestionResult` (`status`, `message`, `document_id`, `file_name`, `file_type`, `chunk_count`, `extracted_characters`)
+- **Parameters (`ingest_stream`):** `file_name: str`, `file_stream: BinaryIO`, `declared_size_bytes: int | None = None`, `reprocess: bool = False`, `replace_same_filename: bool = False`, `status_callback: Callable[[str], None] | None = None`
+- **Returns:** `IngestionResult` (`status`, `message`, `document_id`, `file_name`, `file_type`, `chunk_count`, `extracted_characters`, `is_incremental`, `replaced_document_id`, `ingestion_timestamp`)
 - **Raises:** `UnsupportedFileTypeError`, `InvalidFileError`, `DocumentExtractionError`, `ChunkingError`, `EmbeddingError`, `VectorStoreError`
+
+### `VectorStore` Rollback & Filename Lookup (`src/vector_store.py`)
+- **`get_document_ids_by_filename(file_name: str) -> list[str]`**
+- **`export_document_snapshot(document_id: str) -> dict[str, Any]`**
+- **`restore_document_snapshot(snapshot: dict[str, Any]) -> None`**
 
 ### `RetrievalService.search(...)`
 - **Module:** `src/retrieval_service.py`
@@ -61,6 +66,7 @@
   - Returns `(dimension_score, open_blocker_count, resolved_blocker_count, blocked_task_count, pending_decision_count)`.
 - **`calculate_project_health(scope_result, risk_result, blocker_result, config, project_id="default_project", source_document_ids=None, source_documents=None, input_signature="") -> HealthAssessment`**
 - **`refresh_project_health(vector_store, agent_store, milestone3_store, config, project_id="default_project", force_recalculate=False) -> HealthAssessment`**
+- **`find_stale_agent_documents(indexed_documents: list[IndexedDocumentSummary], agent_store: AgentResultStore, project_id: str = "default_project") -> dict[str, list[str]]`**
 - **Raises:** `HealthScoringError`, `AgentStorageError`
 
 ---
@@ -91,6 +97,8 @@
 - `append_conversation_turn(turn: ConversationTurn) -> ConversationTurn`
 - `get_conversation_history(project_id="default_project", limit=50) -> list[ConversationTurn]`
 - `clear_conversation(project_id="default_project") -> int`
+- `record_ingestion_event(event: IngestionEventRecord) -> IngestionEventRecord`
+- `list_ingestion_events(project_id="default_project", limit=25) -> list[IngestionEventRecord]`
 
 ### `LLMClient` (`src/llm_client.py`)
 - `generate_json(system_prompt: str, user_prompt: str) -> dict[str, Any]`

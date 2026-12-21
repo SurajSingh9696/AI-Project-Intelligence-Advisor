@@ -54,6 +54,9 @@ class IngestionResult:
     file_type: str
     chunk_count: int
     extracted_characters: int
+    is_incremental: bool = False
+    replaced_document_id: str | None = None
+    ingestion_timestamp: str = ""
 
 
 @dataclass(frozen=True)

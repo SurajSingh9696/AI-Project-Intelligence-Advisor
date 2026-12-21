@@ -314,3 +314,34 @@ class ConversationTurn(BaseModel):
     def check_timestamp(cls, value: str) -> str:
         datetime.fromisoformat(value)
         return value
+
+
+IngestionAction = Literal[
+    "indexed",
+    "incremental_added",
+    "reprocessed",
+    "replaced_version",
+    "skipped_duplicate",
+    "deleted",
+    "failed",
+]
+
+
+class IngestionEventRecord(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    event_id: str
+    project_id: str = "default_project"
+    document_id: str
+    file_name: str
+    file_type: str
+    chunk_count: int = 0
+    action: IngestionAction
+    detail_message: str
+    recorded_at: str
+
+    @field_validator("recorded_at")
+    @classmethod
+    def check_event_timestamp(cls, value: str) -> str:
+        datetime.fromisoformat(value)
+        return value

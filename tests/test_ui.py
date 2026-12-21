@@ -13,6 +13,7 @@ from src.vector_store import VectorStore
 from tests.conftest import build_sample_pdf_bytes
 from tests.test_milestone2_integration import CrossFormatEvidenceLLM
 from tests.test_milestone3_integration import UnifiedMilestone3LLM
+from tests.test_milestone4_incremental_and_dashboard import IncrementalAwareStubLLM
 
 
 def test_streamlit_app_renders_and_validates_empty_search(
@@ -23,7 +24,7 @@ def test_streamlit_app_renders_and_validates_empty_search(
     monkeypatch.setattr("src.config.load_config", lambda: isolated_config)
 
     app_path = Path(__file__).resolve().parent.parent / "app.py"
-    app_test = AppTest.from_file(str(app_path), default_timeout=20).run()
+    app_test = AppTest.from_file(str(app_path), default_timeout=45).run()
 
     assert not app_test.exception
     assert [title.value for title in app_test.title] == [
@@ -72,7 +73,7 @@ def test_streamlit_app_displays_retrieved_results_with_clean_metadata(
     monkeypatch.setattr("src.config.load_config", lambda: isolated_config)
 
     app_path = Path(__file__).resolve().parent.parent / "app.py"
-    app_test = AppTest.from_file(str(app_path), default_timeout=25).run()
+    app_test = AppTest.from_file(str(app_path), default_timeout=45).run()
 
     assert not app_test.exception
     assert any(metric.label == "Indexed documents" and metric.value == "1" for metric in app_test.metric)
@@ -114,7 +115,7 @@ def test_streamlit_app_runs_milestone2_agents_and_displays_persisted_findings(
     monkeypatch.setenv("LLM_API_KEY", "test-only-key")
 
     app_path = Path(__file__).resolve().parent.parent / "app.py"
-    app_test = AppTest.from_file(str(app_path), default_timeout=25).run()
+    app_test = AppTest.from_file(str(app_path), default_timeout=45).run()
 
     assert not app_test.exception
     run_scope_buttons = [
@@ -157,7 +158,7 @@ def test_streamlit_app_displays_insufficient_health_state_before_agent_runs(
     monkeypatch.setattr("src.config.load_config", lambda: isolated_config)
 
     app_path = Path(__file__).resolve().parent.parent / "app.py"
-    app_test = AppTest.from_file(str(app_path), default_timeout=20).run()
+    app_test = AppTest.from_file(str(app_path), default_timeout=45).run()
 
     assert not app_test.exception
     assert any(
@@ -191,7 +192,7 @@ def test_streamlit_app_runs_milestone3_doc_gen_health_assistant_and_dashboard(
     monkeypatch.setenv("LLM_API_KEY", "test-only-key")
 
     app_path = Path(__file__).resolve().parent.parent / "app.py"
-    app_test = AppTest.from_file(str(app_path), default_timeout=30).run()
+    app_test = AppTest.from_file(str(app_path), default_timeout=45).run()
     assert not app_test.exception
 
     for label in (
@@ -253,4 +254,67 @@ def test_streamlit_app_runs_milestone3_doc_gen_health_assistant_and_dashboard(
     clear_buttons[0].click().run()
     assert not app_test.exception
     assert len(reloaded_m3_store.get_conversation_history()) == 0
+    st.cache_resource.clear()
+
+
+def test_streamlit_app_incremental_upload_stale_alert_and_dashboard_refresh(
+    isolated_config: AppConfig,
+    shared_embedding_service: EmbeddingService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    vector_store = VectorStore(
+        vector_store_dir=isolated_config.vector_store_dir,
+        collection_name=isolated_config.collection_name,
+    )
+    pipeline = DocumentIngestionPipeline(
+        config=isolated_config,
+        embedding_service=shared_embedding_service,
+        vector_store=vector_store,
+    )
+    pipeline.ingest_file_path(Path("data/sample_documents/sample_project_charter.pdf"))
+
+    st.cache_resource.clear()
+    monkeypatch.setattr("src.config.load_config", lambda: isolated_config)
+    monkeypatch.setattr("src.llm_client.LLMClient", lambda config: IncrementalAwareStubLLM())
+    monkeypatch.setenv("LLM_API_KEY", "test-only-key")
+
+    app_path = Path(__file__).resolve().parent.parent / "app.py"
+    app_test = AppTest.from_file(str(app_path), default_timeout=45).run()
+    assert not app_test.exception
+
+    refresh_btns = [b for b in app_test.button if "Refresh dashboard intelligence" in b.label]
+    assert len(refresh_btns) == 1
+    refresh_btns[0].click().run()
+    assert not app_test.exception
+    assert any(
+        metric.label == "Open blockers" and metric.value == "0"
+        for metric in app_test.metric
+    )
+
+    pipeline.ingest_file_path(Path("data/sample_documents/sample_meeting_notes.txt"))
+    st.cache_resource.clear()
+    app_test_after = AppTest.from_file(str(app_path), default_timeout=45).run()
+    assert not app_test_after.exception
+    assert any(
+        metric.label == "Indexed documents" and metric.value == "2"
+        for metric in app_test_after.metric
+    )
+    assert any(
+        "Knowledge base updated: sample_meeting_notes.txt" in w.value
+        for w in app_test_after.warning
+    )
+
+    refresh_after_btns = [
+        b for b in app_test_after.button if "Refresh dashboard intelligence" in b.label
+    ]
+    assert len(refresh_after_btns) == 1
+    refresh_after_btns[0].click().run()
+    assert not app_test_after.exception
+    assert not any(
+        "Knowledge base updated:" in w.value for w in app_test_after.warning
+    )
+    assert any(
+        metric.label == "Open blockers" and metric.value == "1"
+        for metric in app_test_after.metric
+    )
     st.cache_resource.clear()

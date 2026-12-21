@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-**AI Project Intelligence & Risk Advisor** is a unified, production-structured Python and Streamlit application built across **Milestones 1, 2, and 3**. It transforms unstructured project artifacts (`PDF`, `DOCX`, `CSV`, `TXT`) into an evidence-grounded knowledge base with specialized project intelligence agents, automated documentation generation & export, deterministic project health scoring, a conversational RAG assistant, and an executive insights dashboard.
+**AI Project Intelligence & Risk Advisor** is a unified, production-structured Python and Streamlit application built across **Milestones 1, 2, 3, and 4**. It transforms unstructured project artifacts (`PDF`, `DOCX`, `CSV`, `TXT`) into an incrementally updatable RAG knowledge base with specialized project intelligence agents, automated documentation generation & export, deterministic project health scoring, a conversational RAG assistant, and an interactive Project Insights and Risk Summary Dashboard.
 
 ---
 
@@ -18,6 +18,10 @@
   - **Project Health Scoring Module** (`src/health_scoring/`) deterministically evaluating **Overall Project Health (0–100)** from **Scope Clarity (40%)**, **Timeline Risk (40%)**, and **Blocker Count (20%)** with score history tracking
   - **Conversational Project Intelligence Assistant** (`src/conversational_assistant/`) providing citation-verified natural-language Q&A grounded in ChromaDB + Milestone 2 findings + health assessments with persisted SQLite conversation history
   - **Project Insights and Risk Summary Dashboard** (`src/dashboard/milestone3_dashboard.py`) unifying all deliverables into a six-tab Streamlit interface (`app.py`)
+- **Milestone 4 — Executive Dashboard Completion & Incremental Document Upload:**
+  - **Incremental Document Upload Workflow** (`src/ingestion_pipeline.py`, `src/vector_store.py`, `src/milestone3_store.py`, `app.py`) supporting ongoing addition of new meeting notes and updates without re-uploading prior files, SHA-256 duplicate prevention, explicit opt-in same-filename replacement, mid-batch & reprocess vector rollback protection, persistent `ingestion_events` logging, and automatic health/staleness sync
+  - **Full Project Insights & Risk Summary Dashboard** (`src/dashboard/milestone3_dashboard.py`) with real ChromaDB & SQLite bindings, clear empty states, stale-corpus warning banners (`find_stale_agent_documents`), dimension health bars, severity distribution chart, deliverable/milestone/blocker/action tables, and one-click refresh controls
+  - **End-to-End Verification & Demonstration Suite** (`tests/test_milestone4_incremental_and_dashboard.py`, `docs/Milestone_4_Technical_Documentation.md`, `docs/Final_Demonstration_Guide.md`, `reports/Final_Project_Completion_Report.md`)
 
 ---
 
@@ -44,7 +48,7 @@ AI-Project-Intelligence/
 ├── requirements.txt                         # Pinned runtime & test dependencies
 ├── .env.example                             # Environment template (no secrets)
 ├── .gitignore                               # Excludes .venv, .env, runtime uploads/DBs/generated docs
-├── CHANGELOG.md                             # Milestone 1, 2 & 3 change history
+├── CHANGELOG.md                             # Milestone 1–4 change history
 ├── README.md                                # Project overview, setup, commands, and troubleshooting
 ├── .streamlit/
 │   └── config.toml                          # Streamlit theme and telemetry settings
@@ -71,6 +75,8 @@ AI-Project-Intelligence/
 │   ├── Milestone_3_Technical_Documentation.md
 │   ├── Milestone_3_Risk_Management.md
 │   ├── Milestone_3_Test_Report.md
+│   ├── Milestone_4_Technical_Documentation.md
+│   ├── Final_Demonstration_Guide.md
 │   └── Final_User_Guide.md
 ├── reports/
 │   ├── Milestone_2_Completion_Report.md
@@ -164,13 +170,13 @@ Navigate to **http://localhost:8501** and explore all six tabs:
 5. **Conversational Assistant**
 6. **Project Insights Dashboard**
 
-For complete walkthrough instructions, see [docs/Final_User_Guide.md](docs/Final_User_Guide.md).
+For complete walkthrough and live demonstration instructions, see [docs/Final_User_Guide.md](docs/Final_User_Guide.md) and [docs/Final_Demonstration_Guide.md](docs/Final_Demonstration_Guide.md).
 
 ### Execute Automated Test Suite
 ```powershell
 .\.venv\Scripts\python.exe -W error::ResourceWarning -m pytest -v
 ```
-Verified test status: **68 passed, 0 failed** in `36.14s` across unit, cross-format integration, 15-question Q&A benchmark validation, and Streamlit `AppTest` UI suites. See [docs/Milestone_3_Test_Report.md](docs/Milestone_3_Test_Report.md) and [reports/Final_Project_Completion_Report.md](reports/Final_Project_Completion_Report.md).
+Verified test status: **72 passed, 0 failed** across unit, incremental E2E upload, cross-format integration, 15-question Q&A benchmark validation, rollback safety, and Streamlit `AppTest` UI suites. See [docs/Milestone_4_Technical_Documentation.md](docs/Milestone_4_Technical_Documentation.md), [docs/Milestone_3_Test_Report.md](docs/Milestone_3_Test_Report.md), and [reports/Final_Project_Completion_Report.md](reports/Final_Project_Completion_Report.md).
 
 ---
 

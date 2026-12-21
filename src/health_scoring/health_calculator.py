@@ -15,6 +15,7 @@ from src.config import AppConfig
 from src.exceptions import HealthScoringError
 from src.milestone3_models import DimensionScore, HealthAssessment, HealthCategory
 from src.milestone3_store import Milestone3Store
+from src.models import IndexedDocumentSummary
 from src.vector_store import VectorStore
 
 NORMALIZE_PATTERN = re.compile(r"[^a-z0-9\s]+")
@@ -564,3 +565,33 @@ def refresh_project_health(
         input_signature=input_signature,
     )
     return milestone3_store.save_health_assessment(assessment)
+
+
+def find_stale_agent_documents(
+    indexed_documents: list[IndexedDocumentSummary],
+    agent_store: AgentResultStore,
+    project_id: str = "default_project",
+) -> dict[str, list[str]]:
+    if not indexed_documents:
+        return {}
+
+    agent_labels = (
+        ("scope_extraction", "Scope & Deliverable Extraction"),
+        ("risk_forecasting", "Risk Detection & Delivery Forecasting"),
+        ("blocker_action", "Blocker & Action Identification"),
+    )
+    stale_by_agent: dict[str, list[str]] = {}
+    for agent_type, label in agent_labels:
+        latest = agent_store.get_latest_run(agent_type, project_id=project_id)
+        if latest is None or latest.processing_status == "failed":
+            stale_by_agent[label] = [doc.file_name for doc in indexed_documents]
+            continue
+        analyzed_ids = set(latest.source_document_ids)
+        missing_names = [
+            doc.file_name
+            for doc in indexed_documents
+            if doc.document_id not in analyzed_ids
+        ]
+        if missing_names:
+            stale_by_agent[label] = missing_names
+    return stale_by_agent
