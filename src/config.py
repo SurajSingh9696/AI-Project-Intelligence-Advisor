@@ -125,8 +125,8 @@ def resolve_llm_api_key(config: AppConfig) -> str:
 
     raise LLMConfigurationError(
         f"No API key found for LLM provider '{provider}'. "
-        f"Set {provider_label} in your .env file or environment variables, "
-        "or switch LLM_PROVIDER=ollama in .env for local model inference."
+        f"Set {provider_label} in your .env.local or .env file, or in environment variables, "
+        "or switch LLM_PROVIDER=ollama for local model inference."
     )
 
 
@@ -148,9 +148,10 @@ def load_config(project_root: Path | None = None, load_env_file: bool = True) ->
     )
 
     if load_env_file:
-        env_path = resolved_root / ".env"
-        if env_path.is_file():
-            load_dotenv(dotenv_path=env_path, override=False)
+        for env_file in (".env.local", ".env"):
+            env_path = resolved_root / env_file
+            if env_path.is_file():
+                load_dotenv(dotenv_path=env_path, override=False)
 
     app_name = _read_str_env("APP_NAME", "AI Project Intelligence & Risk Advisor")
     collection_name = _read_str_env("CHROMA_COLLECTION_NAME", "project_documents")

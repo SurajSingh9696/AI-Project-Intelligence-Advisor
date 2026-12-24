@@ -296,7 +296,7 @@ def render_documentation_generation_section(
     if not has_llm_credentials(config):
         st.warning(
             f"LLM credentials are not configured for provider '{config.llm_provider}'. "
-            "Configure .env to run document generation.",
+            "Configure .env.local or .env to run document generation.",
             icon=":material/key:",
         )
 
@@ -575,7 +575,7 @@ def render_conversational_assistant_section(
     if not has_llm_credentials(config):
         st.warning(
             f"LLM credentials are not configured for provider '{config.llm_provider}'. "
-            "Configure .env to ask questions with live LLM answers.",
+            "Configure .env.local or .env to ask questions with live LLM answers.",
             icon=":material/key:",
         )
 

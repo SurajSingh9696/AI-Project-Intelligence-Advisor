@@ -6,7 +6,7 @@ This beginner-friendly guide walks you through uploading project documents and r
 
 ## Step 1: Configure Your LLM Provider (First-Time Setup)
 
-Embeddings and vector search run 100% locally. To run the three Milestone 2 AI agents, configure an LLM provider in `.env`:
+Embeddings and vector search run 100% locally. To run the three Milestone 2 AI agents, configure an LLM provider in `.env.local` or `.env` (both are gitignored; never commit API keys). `.env.local` takes precedence over `.env`, while process environment variables take precedence over both:
 
 1. Copy `.env.example` to `.env`:
    ```powershell
@@ -77,7 +77,7 @@ Scroll down to **Project Intelligence Agents**:
 
 ## Troubleshooting
 
-- **"LLM credentials are not configured"**: Make sure `.env` exists in the project root with `LLM_API_KEY` (or switch to `LLM_PROVIDER=ollama`). Restart Streamlit after editing `.env`.
+- **"LLM credentials are not configured"**: Make sure `.env.local` or `.env` exists in the project root with `LLM_API_KEY` (or switch to `LLM_PROVIDER=ollama`). Restart Streamlit after editing either file.
 - **"No indexed documents are available yet"**: Upload and index at least one document in Milestone 1's upload panel before running agents.
 - **"Insufficient information" status**: The retrieved documents do not contain enough grounded facts for that agent. Upload richer project charters, risk trackers, or meeting notes, or lower `AGENT_MIN_SIMILARITY_THRESHOLD` in `.env` (for example, to `0.15`).
 - **Rate limit / Authentication error**: Verify your API key is active and retry after a short pause if hitting free-tier request limits.

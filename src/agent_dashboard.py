@@ -430,7 +430,7 @@ def render_agents_section(
         if not credentials_ready:
             st.warning(
                 f"LLM credentials are not configured for provider '{config.llm_provider}'. "
-                "Add LLM_API_KEY (or GEMINI_API_KEY / OPENAI_API_KEY) to your .env file, or set LLM_PROVIDER=ollama for local inference.",
+                "Add LLM_API_KEY (or GEMINI_API_KEY / OPENAI_API_KEY) to .env.local or .env, or set LLM_PROVIDER=ollama for local inference.",
                 icon=":material/key:",
             )
 

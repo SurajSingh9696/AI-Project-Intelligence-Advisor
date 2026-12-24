@@ -132,8 +132,8 @@ python -m pip install -r requirements.txt
 cp .env.example .env
 ```
 
-### Configure an LLM Provider in `.env`
-Set one provider configuration inside `.env` (never commit `.env`):
+### Configure an LLM Provider
+Set one provider configuration in `.env.local` or `.env` (both are gitignored; never commit API keys). `.env.local` is loaded first and takes precedence over `.env`; variables already set in the process environment take precedence over both.
 - **Google Gemini (default):**
   ```env
   LLM_PROVIDER=gemini
@@ -176,18 +176,18 @@ For complete walkthrough and live demonstration instructions, see [docs/Final_Us
 ```powershell
 .\.venv\Scripts\python.exe -W error::ResourceWarning -m pytest -v
 ```
-Verified test status: **72 passed, 0 failed** across unit, incremental E2E upload, cross-format integration, 15-question Q&A benchmark validation, rollback safety, and Streamlit `AppTest` UI suites. See [docs/Milestone_4_Technical_Documentation.md](docs/Milestone_4_Technical_Documentation.md), [docs/Milestone_3_Test_Report.md](docs/Milestone_3_Test_Report.md), and [reports/Final_Project_Completion_Report.md](reports/Final_Project_Completion_Report.md).
+Verified test status: **74 passed, 0 failed** across unit, incremental E2E upload, cross-format integration, 15-question Q&A benchmark validation, rollback safety, configuration, and Streamlit `AppTest` UI suites. See [docs/Milestone_4_Technical_Documentation.md](docs/Milestone_4_Technical_Documentation.md), [docs/Milestone_3_Test_Report.md](docs/Milestone_3_Test_Report.md), and [reports/Final_Project_Completion_Report.md](reports/Final_Project_Completion_Report.md).
 
 ---
 
 ## Known Limitations & Troubleshooting
 
-- **Live LLM Credentials:** Live execution of Milestone 2 agents, Milestone 3 documentation generation, and LLM-powered assistant replies requires a valid API key in `.env` or a running local Ollama instance. Deterministic **Project Health Scoring** (once M2 runs exist) and Milestone 1 vector search work completely offline.
+- **Live LLM Credentials:** Live execution of Milestone 2 agents, Milestone 3 documentation generation, and LLM-powered assistant replies requires a valid API key in `.env.local`, `.env`, or the process environment, or a running local Ollama instance. Deterministic **Project Health Scoring** (once M2 runs exist) and Milestone 1 vector search work completely offline.
 - **Image-Only PDFs & Legacy `.doc`:** Scanned image-only PDFs without embedded text (no OCR) and legacy binary `.doc` files are unsupported (`.docx` only).
 
 | Symptom | Cause | Resolution |
 | :--- | :--- | :--- |
-| `LLM credentials are not configured` | Missing API key for Gemini/OpenAI provider | Add `LLM_API_KEY` (or `GEMINI_API_KEY` / `OPENAI_API_KEY`) to `.env`, or switch `LLM_PROVIDER=ollama`. |
+| `LLM credentials are not configured` | Missing API key for Gemini/OpenAI provider | Add `LLM_API_KEY` (or `GEMINI_API_KEY` / `OPENAI_API_KEY`) to `.env.local` or `.env`, then restart Streamlit; or switch `LLM_PROVIDER=ollama`. |
 | `No indexed documents are available yet` | Vector store has 0 chunks | Upload and index documents under **Document Upload & Knowledge Base** first. |
 | `Insufficient Data` health score | Required Milestone 2 runs haven't executed yet | Run Scope Extraction, Risk Detection, and Blocker & Action agents, then recalculate health. |
 | Export missing under `data/uploads/` | Intentional separation of concerns | Look in `data/generated_documents/` or use UI download buttons (`Markdown`, `CSV`, `DOCX`, `PDF`). |
